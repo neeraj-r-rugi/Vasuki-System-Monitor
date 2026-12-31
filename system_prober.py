@@ -54,14 +54,17 @@ class Memory:
         }
 
     @staticmethod
-    def memory_monitoring_thread(interval=2):
-        while True:
+    def memory_monitoring_thread(interval=2, stop_event=None):
+        while not (stop_event and stop_event.is_set()):
             mem_info = Memory.get_memory_info()
             swap_info = Memory.get_swap_info()
             global_state.memory_payload_queue.put(
                 {"memory": mem_info, "swap": swap_info, "timestamp": time()}
             )
-            sleep(interval)
+            if stop_event:
+                stop_event.wait(interval)
+            else:
+                sleep(interval)
 
 
 class CPU:
@@ -83,14 +86,17 @@ class CPU:
         return psutil.cpu_times()._asdict()
 
     @staticmethod
-    def cpu_monitoring_thread(interval=2):
-        while True:
+    def cpu_monitoring_thread(interval=1, stop_event=None):
+        while not (stop_event and stop_event.is_set()):
             cpu_info = CPU.get_cpu_info()
             cpu_times = CPU.get_cpu_times()
             global_state.cpu_payload_queue.put(
                 {"cpu": cpu_info, "cpu_times": cpu_times, "timestamp": time()}
             )
-            sleep(interval)
+            if stop_event:
+                stop_event.wait(interval)
+            else:
+                sleep(interval)
 
 
 class Network:
@@ -104,7 +110,11 @@ class Network:
         prev_t = monotonic()
 
         while not (stop_event and stop_event.is_set()):
-            sleep(interval)
+            if stop_event:
+                if stop_event.wait(interval):
+                    break
+            else:
+                sleep(interval)
             curr_io = Network.get_network_info(pernic=True)
             curr_t = monotonic()
             dt = curr_t - prev_t
@@ -161,11 +171,14 @@ class GPU:
         return gpus
 
     @staticmethod
-    def gpu_monitoring_thread(interval=2):
-        while True:
+    def gpu_monitoring_thread(interval=2, stop_event=None):
+        while not (stop_event and stop_event.is_set()):
             gpu_info = GPU.get_gpu_info()
             global_state.gpu_payload_queue.put({"gpu": gpu_info, "timestamp": time()})
-            sleep(interval)
+            if stop_event:
+                stop_event.wait(interval)
+            else:
+                sleep(interval)
 
 class ProcessInfo:
     """
@@ -182,8 +195,11 @@ class ProcessInfo:
         return processes
 
     @staticmethod
-    def process_monitoring_thread(interval=5):
-        while True:
+    def process_monitoring_thread(interval=5, stop_event=None):
+        while not (stop_event and stop_event.is_set()):
             processes_info = ProcessInfo.get_all_processes_info()
             global_state.process_payload_queue.put({"processes": processes_info, "timestamp": time()})
-            sleep(interval)
+            if stop_event:
+                stop_event.wait(interval)
+            else:
+                sleep(interval)
