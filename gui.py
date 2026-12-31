@@ -8,6 +8,7 @@ import time
 
 import psutil
 
+from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -342,9 +343,10 @@ class VasukiApp(App):
             f"{days}d {hours}h {mins}m" if days > 0 else f"{hours}h {mins}m {secs}s"
         )
         return (
-            f"[b]Host:[/b] {uname.node}   "
-            f"[b]OS:[/b] {uname.system} {uname.release} ({uname.machine})   "
-            f"[b]CPU Cores:[/b] {cores_str}   "
+            f"[b]System Information[/b]\n"
+            f"[b]Host:[/b] {uname.node}  |  "
+            f"[b]OS:[/b] {uname.system} {uname.release} ({uname.machine})  |  "
+            f"[b]CPU Cores:[/b] {cores_str}  |  "
             f"[b]Uptime:[/b] {uptime_str}"
         )
 
@@ -426,20 +428,22 @@ class VasukiApp(App):
             else "N/A"
         )
         stats_text = (
-            f"[b]CPU Utilization:[/b] {cpu.get('percent', 0.0):.1f}%   "
-            f"[b]Logical Cores:[/b] {cores}   "
+            f"[b]CPU Utilization:[/b] {cpu.get('percent', 0.0):.1f}%  |  "
+            f"[b]Logical Cores:[/b] {cores}  |  "
             f"[b]Frequency:[/b] {freq_str}\n"
             f"[b]CPU Times:[/b] "
-            f"user {format_duration(times.get('user', 0.0))}  |  "
-            f"sys {format_duration(times.get('system', 0.0))}  |  "
-            f"idle {format_duration(times.get('idle', 0.0))}  |  "
-            f"iowait {format_duration(times.get('iowait', 0.0))}"
+            f"[b]User:[/b] {format_duration(times.get('user', 0.0))}  |  "
+            f"[b]Sys:[/b] {format_duration(times.get('system', 0.0))}  |  "
+            f"[b]Idle:[/b] {format_duration(times.get('idle', 0.0))}  |  "
+            f"[b]I/O Wait:[/b] {format_duration(times.get('iowait', 0.0))}"
         )
         self.query_one("#cpu-stats", Static).update(stats_text)
         self.query_one("#ov-cpu", Static).update(
             f"[b]CPU[/b]\n"
-            f"Usage: {cpu.get('percent', 0.0):.1f}%   |   Freq: {format_freq_mhz(freq['current']) if freq else 'N/A'}\n"
-            f"User: {format_duration(times.get('user', 0.0))}   |   Sys: {format_duration(times.get('system', 0.0))}"
+            f"[b]Usage:[/b] {cpu.get('percent', 0.0):.1f}%  |  "
+            f"[b]Freq:[/b] {format_freq_mhz(freq['current']) if freq else 'N/A'}\n"
+            f"[b]User:[/b] {format_duration(times.get('user', 0.0))}  |  "
+            f"[b]Sys:[/b] {format_duration(times.get('system', 0.0))}"
         )
 
         per_cpu = cpu.get("per_cpu") or []
@@ -449,13 +453,13 @@ class VasukiApp(App):
             for idx, pct in enumerate(per_cpu):
                 filled = int(round(pct / 10.0))
                 bar = "#" * filled + "-" * (10 - filled)
-                core_cells.append(f"CPU{idx:<2d} [{bar}] {pct:5.1f}%")
+                core_cells.append(f"[b]CPU{idx:<2d}[/b] [{bar}] {pct:5.1f}%")
             rows = [
                 "   ".join(core_cells[i : i + cols])
                 for i in range(0, len(core_cells), cols)
             ]
             self.query_one("#cpu-per-core", Static).update(
-                "[b]Per-Logical-Unit Utilization:[/b]\n" + "\n".join(rows)
+                "[b]Per-Logical-Unit Utilization[/b]\n" + "\n".join(rows)
             )
 
         self._render_plot(
@@ -496,17 +500,18 @@ class VasukiApp(App):
         swap = payload.get("swap", {})
         stats_text = (
             f"[b]RAM:[/b] {format_bytes(mem.get('used', 0))} / {format_bytes(mem.get('total', 0))} "
-            f"({mem.get('percent', 0.0):.1f}%)   "
+            f"({mem.get('percent', 0.0):.1f}%)  |  "
             f"[b]Available:[/b] {format_bytes(mem.get('available', 0))}\n"
             f"[b]Swap:[/b] {format_bytes(swap.get('used', 0))} / {format_bytes(swap.get('total', 0))} "
-            f"({swap.get('percent', 0.0):.1f}%)   "
+            f"({swap.get('percent', 0.0):.1f}%)  |  "
             f"[b]Free:[/b] {format_bytes(swap.get('free', 0))}"
         )
         self.query_one("#mem-stats", Static).update(stats_text)
         self.query_one("#ov-mem", Static).update(
             f"[b]Memory[/b]\n"
-            f"RAM: {format_bytes(mem.get('used', 0))} / {format_bytes(mem.get('total', 0))} ({mem.get('percent', 0.0):.1f}%)\n"
-            f"Available: {format_bytes(mem.get('available', 0))}   |   Swap: {swap.get('percent', 0.0):.1f}%"
+            f"[b]RAM:[/b] {format_bytes(mem.get('used', 0))} / {format_bytes(mem.get('total', 0))} ({mem.get('percent', 0.0):.1f}%)\n"
+            f"[b]Available:[/b] {format_bytes(mem.get('available', 0))}  |  "
+            f"[b]Swap:[/b] {swap.get('percent', 0.0):.1f}%"
         )
 
         self._render_plot(
@@ -560,10 +565,10 @@ class VasukiApp(App):
             free = g.get("memory_free", 0)
             vram_pct = (used / total * 100.0) if total else 0.0
             lines.append(
-                f"[b]GPU {g['index']}:[/b] {g['name']}   "
-                f"[b]Core Util:[/b] {g.get('utilization_gpu', 0)}%   "
+                f"[b]GPU {g['index']}:[/b] {g['name']}  |  "
+                f"[b]Core Util:[/b] {g.get('utilization_gpu', 0)}%  |  "
                 f"[b]Mem Ctrl Util:[/b] {g.get('utilization_memory', 0)}%\n"
-                f"[b]VRAM:[/b] {format_bytes(used)} / {format_bytes(total)} ({vram_pct:.1f}%)   "
+                f"[b]VRAM:[/b] {format_bytes(used)} / {format_bytes(total)} ({vram_pct:.1f}%)  |  "
                 f"[b]Free:[/b] {format_bytes(free)}"
             )
         self.query_one("#gpu-stats", Static).update("\n".join(lines))
@@ -573,8 +578,9 @@ class VasukiApp(App):
         g0_vram_pct = (g0_used / g0_total * 100.0) if g0_total else 0.0
         self.query_one("#ov-gpu", Static).update(
             f"[b]GPU ({g0['name']})[/b]\n"
-            f"Core: {g0.get('utilization_gpu', 0)}%   |   Mem Ctrl: {g0.get('utilization_memory', 0)}%\n"
-            f"VRAM: {format_bytes(g0_used)} / {format_bytes(g0_total)} ({g0_vram_pct:.1f}%)"
+            f"[b]Core:[/b] {g0.get('utilization_gpu', 0)}%  |  "
+            f"[b]Mem Ctrl:[/b] {g0.get('utilization_memory', 0)}%\n"
+            f"[b]VRAM:[/b] {format_bytes(g0_used)} / {format_bytes(g0_total)} ({g0_vram_pct:.1f}%)"
         )
 
         self._render_plot(
@@ -659,8 +665,10 @@ class VasukiApp(App):
         total_recv_bytes = sum(info.get("bytes_recv", 0) for info in interfaces.values())
         self.query_one("#ov-net", Static).update(
             f"[b]Network ({len(interfaces)} interfaces)[/b]\n"
-            f"Up: {format_rate(total_send_rate)}   |   Down: {format_rate(total_recv_rate)}\n"
-            f"Total Tx: {format_bytes(total_sent_bytes)}   |   Total Rx: {format_bytes(total_recv_bytes)}"
+            f"[b]Up:[/b] {format_rate(total_send_rate)}  |  "
+            f"[b]Down:[/b] {format_rate(total_recv_rate)}\n"
+            f"[b]Total Tx:[/b] {format_bytes(total_sent_bytes)}  |  "
+            f"[b]Total Rx:[/b] {format_bytes(total_recv_bytes)}"
         )
 
     def _update_overview_plots(self, now: float) -> None:
@@ -710,13 +718,17 @@ class VasukiApp(App):
         if col_key == self._proc_sort_col:
             arrow = "▼" if self._proc_sort_reverse else "▲"
             return f"{col_label} {arrow}"
-        return col_label
+        return f"{col_label}  "
 
     def _refresh_proc_headers(self) -> None:
         table = self.query_one("#proc-table", DataTable)
         for col_key, col_label in self.PROC_COLUMNS:
             if col_key in table.columns:
-                table.columns[col_key].label = self._proc_col_header(col_key, col_label)
+                new_label = self._proc_col_header(col_key, col_label)
+                col = table.columns[col_key]
+                col.label = Text(new_label)
+                col.content_width = max(col.content_width, len(new_label))
+        table.refresh()
 
     @on(DataTable.HeaderSelected, "#proc-table")
     def _on_proc_header_selected(self, event: DataTable.HeaderSelected) -> None:
