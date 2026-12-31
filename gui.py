@@ -3,8 +3,10 @@ from __future__ import annotations
 from collections import deque
 import platform
 import queue
+import signal
 import threading
 import time
+from typing import Callable
 
 import psutil
 
@@ -13,7 +15,8 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import DataTable, Footer, Header, Static, TabbedContent, TabPane
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Header, Static, TabbedContent, TabPane
 from textual_plotext import PlotextPlot
 
 import global_state
@@ -83,6 +86,158 @@ def _drain_all(q: queue.Queue) -> list[dict]:
             items.append(q.get_nowait())
         except queue.Empty:
             return items
+
+
+class AlertBoxScreen(ModalScreen[None]):
+    """Modal alert dialog for critical warnings such as PID 1 protection."""
+
+    CSS = """
+    AlertBoxScreen {
+        align: center middle;
+    }
+
+    #alert-dialog {
+        width: auto;
+        min-width: 52;
+        max-width: 80;
+        height: auto;
+        border: round $foreground;
+        background: $surface;
+        padding: 1 2;
+        align: center middle;
+    }
+
+    #alert-title {
+        text-style: bold;
+        text-align: center;
+        margin-bottom: 1;
+    }
+
+    #alert-message {
+        text-align: center;
+        margin-bottom: 1;
+    }
+
+    #alert-buttons {
+        align: center middle;
+        height: auto;
+    }
+    """
+
+    BINDINGS = [
+        Binding("enter", "dismiss_alert", "OK"),
+        Binding("escape", "dismiss_alert", "Close"),
+    ]
+
+    def __init__(self, title: str, message: str) -> None:
+        super().__init__()
+        self._title = title
+        self._message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="alert-dialog"):
+            yield Static(self._title, id="alert-title")
+            yield Static(self._message, id="alert-message")
+            with Horizontal(id="alert-buttons"):
+                yield Button("OK", id="alert-ok")
+
+    @on(Button.Pressed, "#alert-ok")
+    def _on_ok(self) -> None:
+        self.dismiss(None)
+
+    def action_dismiss_alert(self) -> None:
+        self.dismiss(None)
+
+
+class ConfirmKillScreen(ModalScreen[int | None]):
+    """Modal confirmation dialog for sending a kill signal to a process."""
+
+    CSS = """
+    ConfirmKillScreen {
+        align: center middle;
+    }
+
+    #kill-dialog {
+        width: auto;
+        min-width: 56;
+        max-width: 80;
+        height: auto;
+        border: round $foreground;
+        background: $surface;
+        padding: 1 2;
+        align: center middle;
+    }
+
+    #kill-title {
+        text-style: bold;
+        text-align: center;
+        margin-bottom: 1;
+    }
+
+    #kill-info {
+        text-align: center;
+        margin-bottom: 1;
+    }
+
+    #kill-buttons {
+        align: center middle;
+        height: auto;
+    }
+
+    #kill-buttons Button {
+        margin: 0 1;
+    }
+    """
+
+    BINDINGS = [
+        Binding("y", "confirm_term", "SIGTERM"),
+        Binding("k", "confirm_kill", "SIGKILL"),
+        Binding("n", "cancel", "Cancel"),
+        Binding("escape", "cancel", "Cancel"),
+    ]
+
+    def __init__(self, pid: int, name: str, user: str, is_sudo: bool) -> None:
+        super().__init__()
+        self._pid = pid
+        self._name = name
+        self._user = user
+        self._is_sudo = is_sudo
+
+    def compose(self) -> ComposeResult:
+        mode_note = "[b]Mode:[/b] sudo/root" if self._is_sudo else "[b]Mode:[/b] standard user"
+        with Vertical(id="kill-dialog"):
+            yield Static("Confirm Process Kill", id="kill-title")
+            yield Static(
+                f"Send signal to process?\n"
+                f"[b]PID:[/b] {self._pid}  |  [b]Name:[/b] {self._name}  |  [b]User:[/b] {self._user}\n"
+                f"{mode_note}",
+                id="kill-info",
+            )
+            with Horizontal(id="kill-buttons"):
+                yield Button(Text("SIGTERM [Y]"), id="btn-term")
+                yield Button(Text("SIGKILL [K]"), id="btn-kill")
+                yield Button(Text("CANCEL [N]"), id="btn-cancel")
+
+    @on(Button.Pressed, "#btn-term")
+    def _on_term(self) -> None:
+        self.dismiss(signal.SIGTERM)
+
+    @on(Button.Pressed, "#btn-kill")
+    def _on_kill(self) -> None:
+        self.dismiss(signal.SIGKILL)
+
+    @on(Button.Pressed, "#btn-cancel")
+    def _on_cancel(self) -> None:
+        self.dismiss(None)
+
+    def action_confirm_term(self) -> None:
+        self.dismiss(signal.SIGTERM)
+
+    def action_confirm_kill(self) -> None:
+        self.dismiss(signal.SIGKILL)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class VasukiApp(App):
@@ -181,6 +336,7 @@ class VasukiApp(App):
         Binding("pagedown", "scroll_panel(12)", "Page Down", show=False),
         Binding("s", "cycle_proc_sort", "Sort Procs"),
         Binding("r", "reverse_proc_sort", "Reverse Sort"),
+        Binding("k", "kill_selected_process", "Kill Proc"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -193,9 +349,19 @@ class VasukiApp(App):
         ("vms", "Virtual Memory"),
     ]
 
-    def __init__(self, gpu_available: bool = True, **kwargs) -> None:
+    def __init__(
+        self,
+        gpu_available: bool = True,
+        is_sudo: bool = False,
+        kill_callback: Callable[[int, int, bool], tuple[bool, str]] | None = None,
+        **kwargs,
+    ) -> None:
         super().__init__(**kwargs)
         self.gpu_available = gpu_available
+        self.is_sudo = is_sudo
+        self._kill_callback = kill_callback
+        if self.is_sudo:
+            self.sub_title = "Live Linux & NVIDIA GPU Telemetry [SUDO]"
         self._stop_event = threading.Event()
         self._probe_threads: list[threading.Thread] = []
 
@@ -756,6 +922,49 @@ class VasukiApp(App):
         self._refresh_proc_headers()
         self._render_process_table()
 
+    def action_kill_selected_process(self) -> None:
+        """Prompt to kill the currently selected process in the Processes tab."""
+        if self.query_one(TabbedContent).active != "tab-processes":
+            return
+        table = self.query_one("#proc-table", DataTable)
+        if table.row_count == 0 or table.cursor_row < 0 or table.cursor_row >= table.row_count:
+            return
+        row_values = table.get_row_at(table.cursor_row)
+        try:
+            pid = int(row_values[0])
+        except (ValueError, IndexError):
+            return
+        name = str(row_values[1]) if len(row_values) > 1 else ""
+        user = str(row_values[2]) if len(row_values) > 2 else ""
+
+        if pid == 1:
+            self.push_screen(
+                AlertBoxScreen(
+                    "Action Blocked: PID 1 Protected",
+                    "Killing PID 1 is fatal and not allowed: Kernel can enter dangerous un-synced state.",
+                )
+            )
+            return
+
+        def _handle_confirm(sig: int | None) -> None:
+            if sig is None:
+                return
+            if self._kill_callback is None:
+                self.notify("Kill handler not configured.", severity="error")
+                return
+            ok, message = self._kill_callback(pid, sig, self.is_sudo)
+            self.notify(message, severity="information" if ok else "error")
+            if ok:
+                self._latest_processes = [
+                    p for p in self._latest_processes if p.get("pid") != pid
+                ]
+                self._render_process_table()
+
+        self.push_screen(
+            ConfirmKillScreen(pid=pid, name=name, user=user, is_sudo=self.is_sudo),
+            _handle_confirm,
+        )
+
     def _update_process_view(self, payload: dict) -> None:
         self._latest_processes = payload.get("processes", [])
         self._render_process_table()
@@ -764,10 +973,11 @@ class VasukiApp(App):
         procs = self._latest_processes
         col_label = dict(self.PROC_COLUMNS).get(self._proc_sort_col, self._proc_sort_col)
         order_str = "desc" if self._proc_sort_reverse else "asc"
+        sudo_badge = "  |  [b]Mode:[/b] SUDO" if self.is_sudo else ""
         self.query_one("#proc-summary", Static).update(
-            f"[b]Total Processes:[/b] {len(procs)}   "
-            f"[b]Sorted by:[/b] {col_label} ({order_str})   "
-            "(Click column header or press [b]s[/b] to change column, [b]r[/b] to reverse)"
+            f"[b]Total Processes:[/b] {len(procs)}  |  "
+            f"[b]Sorted by:[/b] {col_label} ({order_str}){sudo_badge}\n"
+            "Click column header or press [b]s[/b] to change column, [b]r[/b] to reverse, [b]k[/b] to kill selected process"
         )
 
         def sort_key(p: dict):
