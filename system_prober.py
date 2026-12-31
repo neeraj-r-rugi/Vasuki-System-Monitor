@@ -70,10 +70,12 @@ class Memory:
 class CPU:
     @staticmethod
     def get_cpu_info():
-        cpu_percent = psutil.cpu_percent(interval=1)
+        per_cpu = psutil.cpu_percent(interval=1, percpu=True)
+        cpu_percent = round(sum(per_cpu) / len(per_cpu), 1) if per_cpu else 0.0
         cpu_freq = psutil.cpu_freq()
         return {
             "percent": cpu_percent,
+            "per_cpu": per_cpu,
             "frequency": cpu_freq._asdict() if cpu_freq else None,
         }
 

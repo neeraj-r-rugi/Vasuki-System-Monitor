@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from collections import deque
+import platform
 import queue
 import threading
 import time
 
+import psutil
+
+from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -97,6 +101,7 @@ class VasukiApp(App):
     TabPane {
         padding: 1 2;
         height: 1fr;
+        overflow-y: auto;
     }
 
     .stats-box {
@@ -109,12 +114,13 @@ class VasukiApp(App):
 
     .plots-row {
         height: 1fr;
-        min-height: 14;
+        min-height: 16;
     }
 
     .plot-card {
         width: 1fr;
         height: 1fr;
+        min-height: 16;
         border: round $secondary;
         padding: 0 1;
         margin-right: 1;
@@ -141,15 +147,49 @@ class VasukiApp(App):
         max-height: 1fr;
         margin-bottom: 0;
     }
+
+    .overview-row {
+        height: auto;
+        margin-bottom: 1;
+    }
+
+    .overview-card {
+        width: 1fr;
+        height: auto;
+        border: round $secondary;
+        padding: 1 2;
+        margin-right: 1;
+        background: $surface;
+    }
+
+    .overview-card:last-child {
+        margin-right: 0;
+    }
     """
 
     BINDINGS = [
-        Binding("1", "switch_tab('tab-cpu')", "CPU"),
-        Binding("2", "switch_tab('tab-memory')", "Memory"),
-        Binding("3", "switch_tab('tab-gpu')", "GPU"),
-        Binding("4", "switch_tab('tab-network')", "Network"),
-        Binding("5", "switch_tab('tab-processes')", "Processes"),
+        Binding("1", "switch_tab('tab-overview')", "Overview"),
+        Binding("2", "switch_tab('tab-cpu')", "CPU"),
+        Binding("3", "switch_tab('tab-memory')", "Memory"),
+        Binding("4", "switch_tab('tab-gpu')", "GPU"),
+        Binding("5", "switch_tab('tab-network')", "Network"),
+        Binding("6", "switch_tab('tab-processes')", "Processes"),
+        Binding("up", "scroll_panel(-3)", "Scroll Up", show=False),
+        Binding("down", "scroll_panel(3)", "Scroll Down", show=False),
+        Binding("pageup", "scroll_panel(-12)", "Page Up", show=False),
+        Binding("pagedown", "scroll_panel(12)", "Page Down", show=False),
+        Binding("s", "cycle_proc_sort", "Sort Procs"),
+        Binding("r", "reverse_proc_sort", "Reverse Sort"),
         Binding("q", "quit", "Quit"),
+    ]
+
+    PROC_COLUMNS = [
+        ("pid", "PID"),
+        ("name", "Name"),
+        ("username", "User"),
+        ("cpu_percent", "CPU %"),
+        ("rss", "RSS Memory"),
+        ("vms", "Virtual Memory"),
     ]
 
     def __init__(self, gpu_available: bool = True, **kwargs) -> None:
@@ -176,18 +216,42 @@ class VasukiApp(App):
         self._net_send_bps_series: deque[tuple[float, float]] = deque()
         self._net_recv_bps_series: deque[tuple[float, float]] = deque()
 
+        self._latest_processes: list[dict] = []
+        self._proc_sort_col: str = "cpu_percent"
+        self._proc_sort_reverse: bool = True
+
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
-        with TabbedContent(initial="tab-cpu"):
-            with TabPane("CPU [1]", id="tab-cpu"):
+        with TabbedContent(initial="tab-overview"):
+            with TabPane("Overview [1]", id="tab-overview"):
+                yield Static(self._build_sysinfo_text(), id="overview-sysinfo", classes="stats-box")
+                with Horizontal(classes="overview-row"):
+                    yield Static("CPU: Waiting for telemetry...", id="ov-cpu", classes="overview-card")
+                    yield Static("Memory: Waiting for telemetry...", id="ov-mem", classes="overview-card")
+                with Horizontal(classes="overview-row"):
+                    ov_gpu_init = (
+                        "GPU: Waiting for telemetry..."
+                        if self.gpu_available
+                        else "[b]GPU[/b]\nNo NVIDIA GPU detected or NVML unavailable."
+                    )
+                    yield Static(ov_gpu_init, id="ov-gpu", classes="overview-card")
+                    yield Static("Network: Waiting for telemetry...", id="ov-net", classes="overview-card")
+                with Horizontal(classes="plots-row"):
+                    with Vertical(classes="plot-card"):
+                        yield PlotextPlot(id="ov-util-plot")
+                    with Vertical(classes="plot-card"):
+                        yield PlotextPlot(id="ov-net-plot")
+
+            with TabPane("CPU [2]", id="tab-cpu"):
                 yield Static("Waiting for CPU telemetry...", id="cpu-stats", classes="stats-box")
+                yield Static("Waiting for per-core utilization...", id="cpu-per-core", classes="stats-box")
                 with Horizontal(classes="plots-row"):
                     with Vertical(classes="plot-card"):
                         yield PlotextPlot(id="cpu-freq-plot")
                     with Vertical(classes="plot-card"):
                         yield PlotextPlot(id="cpu-pct-plot")
 
-            with TabPane("Memory [2]", id="tab-memory"):
+            with TabPane("Memory [3]", id="tab-memory"):
                 yield Static("Waiting for Memory telemetry...", id="mem-stats", classes="stats-box")
                 with Horizontal(classes="plots-row"):
                     with Vertical(classes="plot-card"):
@@ -195,7 +259,7 @@ class VasukiApp(App):
                     with Vertical(classes="plot-card"):
                         yield PlotextPlot(id="mem-pct-plot")
 
-            with TabPane("GPU [3]", id="tab-gpu"):
+            with TabPane("GPU [4]", id="tab-gpu"):
                 initial_gpu_msg = (
                     "Waiting for GPU telemetry..."
                     if self.gpu_available
@@ -208,12 +272,12 @@ class VasukiApp(App):
                     with Vertical(classes="plot-card"):
                         yield PlotextPlot(id="gpu-vram-plot")
 
-            with TabPane("Network [4]", id="tab-network"):
+            with TabPane("Network [5]", id="tab-network"):
                 yield DataTable(id="net-table")
                 with Vertical(classes="plot-card"):
                     yield PlotextPlot(id="net-plot")
 
-            with TabPane("Processes [5]", id="tab-processes"):
+            with TabPane("Processes [6]", id="tab-processes"):
                 yield Static("Top processes by CPU & Memory", id="proc-summary", classes="stats-box")
                 yield DataTable(id="proc-table")
         yield Footer()
@@ -227,7 +291,8 @@ class VasukiApp(App):
         net_table.cursor_type = "none"
 
         proc_table = self.query_one("#proc-table", DataTable)
-        proc_table.add_columns("PID", "Name", "User", "CPU %", "RSS Memory", "Virtual Memory")
+        for col_key, col_label in self.PROC_COLUMNS:
+            proc_table.add_column(self._proc_col_header(col_key, col_label), key=col_key)
         proc_table.cursor_type = "row"
 
         self._start_probe_threads()
@@ -242,6 +307,46 @@ class VasukiApp(App):
     def action_switch_tab(self, tab_id: str) -> None:
         """Switch active panel tab."""
         self.query_one(TabbedContent).active = tab_id
+
+    def action_scroll_panel(self, delta: int) -> None:
+        """Scroll the active TabPane (or #proc-table on Processes) with Up/Down/PageUp/PageDown."""
+        tabbed = self.query_one(TabbedContent)
+        active_id = tabbed.active
+        if not active_id:
+            return
+        if active_id == "tab-processes":
+            proc_table = self.query_one("#proc-table", DataTable)
+            if delta == -3:
+                proc_table.action_cursor_up()
+            elif delta == 3:
+                proc_table.action_cursor_down()
+            elif delta < 0:
+                proc_table.action_page_up()
+            else:
+                proc_table.action_page_down()
+            return
+        pane = self.query_one(f"#{active_id}", TabPane)
+        pane.scroll_relative(y=delta, animate=False)
+
+    def _build_sysinfo_text(self) -> str:
+        """Build static + live uptime system information banner for Overview."""
+        uname = platform.uname()
+        phys_cores = psutil.cpu_count(logical=False)
+        log_cores = system_prober.CPU.get_cpu_count()
+        cores_str = f"{log_cores} logical" + (f" ({phys_cores} physical)" if phys_cores else "")
+        uptime_secs = max(0.0, time.time() - psutil.boot_time())
+        days, rem = divmod(int(uptime_secs), 86400)
+        hours, rem = divmod(rem, 3600)
+        mins, secs = divmod(rem, 60)
+        uptime_str = (
+            f"{days}d {hours}h {mins}m" if days > 0 else f"{hours}h {mins}m {secs}s"
+        )
+        return (
+            f"[b]Host:[/b] {uname.node}   "
+            f"[b]OS:[/b] {uname.system} {uname.release} ({uname.machine})   "
+            f"[b]CPU Cores:[/b] {cores_str}   "
+            f"[b]Uptime:[/b] {uptime_str}"
+        )
 
     def _start_probe_threads(self) -> None:
         """Spawn and track all system_prober background threads."""
@@ -264,6 +369,7 @@ class VasukiApp(App):
     def _poll_queues(self) -> None:
         """Drain probe queues and update active/all panel widgets."""
         now = time.time()
+        self.query_one("#overview-sysinfo", Static).update(self._build_sysinfo_text())
 
         cpu_items = _drain_all(global_state.cpu_payload_queue)
         if cpu_items:
@@ -292,6 +398,8 @@ class VasukiApp(App):
         proc_latest = _drain_latest(global_state.process_payload_queue)
         if proc_latest:
             self._update_process_view(proc_latest)
+
+        self._update_overview_plots(now)
 
     def _ingest_cpu(self, payload: dict) -> None:
         ts = float(payload.get("timestamp", time.time()))
@@ -328,6 +436,27 @@ class VasukiApp(App):
             f"iowait {format_duration(times.get('iowait', 0.0))}"
         )
         self.query_one("#cpu-stats", Static).update(stats_text)
+        self.query_one("#ov-cpu", Static).update(
+            f"[b]CPU[/b]\n"
+            f"Usage: {cpu.get('percent', 0.0):.1f}%   |   Freq: {format_freq_mhz(freq['current']) if freq else 'N/A'}\n"
+            f"User: {format_duration(times.get('user', 0.0))}   |   Sys: {format_duration(times.get('system', 0.0))}"
+        )
+
+        per_cpu = cpu.get("per_cpu") or []
+        if per_cpu:
+            cols = 4
+            core_cells = []
+            for idx, pct in enumerate(per_cpu):
+                filled = int(round(pct / 10.0))
+                bar = "#" * filled + "-" * (10 - filled)
+                core_cells.append(f"CPU{idx:<2d} [{bar}] {pct:5.1f}%")
+            rows = [
+                "   ".join(core_cells[i : i + cols])
+                for i in range(0, len(core_cells), cols)
+            ]
+            self.query_one("#cpu-per-core", Static).update(
+                "[b]Per-Logical-Unit Utilization:[/b]\n" + "\n".join(rows)
+            )
 
         self._render_plot(
             "#cpu-freq-plot",
@@ -374,6 +503,11 @@ class VasukiApp(App):
             f"[b]Free:[/b] {format_bytes(swap.get('free', 0))}"
         )
         self.query_one("#mem-stats", Static).update(stats_text)
+        self.query_one("#ov-mem", Static).update(
+            f"[b]Memory[/b]\n"
+            f"RAM: {format_bytes(mem.get('used', 0))} / {format_bytes(mem.get('total', 0))} ({mem.get('percent', 0.0):.1f}%)\n"
+            f"Available: {format_bytes(mem.get('available', 0))}   |   Swap: {swap.get('percent', 0.0):.1f}%"
+        )
 
         self._render_plot(
             "#mem-gb-plot",
@@ -433,6 +567,15 @@ class VasukiApp(App):
                 f"[b]Free:[/b] {format_bytes(free)}"
             )
         self.query_one("#gpu-stats", Static).update("\n".join(lines))
+        g0 = gpus[0]
+        g0_total = g0.get("memory_total", 0)
+        g0_used = g0.get("memory_used", 0)
+        g0_vram_pct = (g0_used / g0_total * 100.0) if g0_total else 0.0
+        self.query_one("#ov-gpu", Static).update(
+            f"[b]GPU ({g0['name']})[/b]\n"
+            f"Core: {g0.get('utilization_gpu', 0)}%   |   Mem Ctrl: {g0.get('utilization_memory', 0)}%\n"
+            f"VRAM: {format_bytes(g0_used)} / {format_bytes(g0_total)} ({g0_vram_pct:.1f}%)"
+        )
 
         self._render_plot(
             "#gpu-util-plot",
@@ -510,21 +653,130 @@ class VasukiApp(App):
             y_min=0.0,
         )
 
-    def _update_process_view(self, payload: dict) -> None:
-        procs = payload.get("processes", [])
-        self.query_one("#proc-summary", Static).update(
-            f"[b]Total Processes:[/b] {len(procs)}   (Showing top 50 by CPU % and RSS memory)"
+        total_send_rate = sum(info.get("send_bytes_per_sec", 0.0) for info in interfaces.values())
+        total_recv_rate = sum(info.get("recv_bytes_per_sec", 0.0) for info in interfaces.values())
+        total_sent_bytes = sum(info.get("bytes_sent", 0) for info in interfaces.values())
+        total_recv_bytes = sum(info.get("bytes_recv", 0) for info in interfaces.values())
+        self.query_one("#ov-net", Static).update(
+            f"[b]Network ({len(interfaces)} interfaces)[/b]\n"
+            f"Up: {format_rate(total_send_rate)}   |   Down: {format_rate(total_recv_rate)}\n"
+            f"Total Tx: {format_bytes(total_sent_bytes)}   |   Total Rx: {format_bytes(total_recv_bytes)}"
         )
-        sorted_procs = sorted(
-            procs,
-            key=lambda p: (
-                p.get("cpu_percent") or 0.0,
-                p["memory_info"].rss if p.get("memory_info") else 0,
-            ),
-            reverse=True,
-        )[:50]
+
+    def _update_overview_plots(self, now: float) -> None:
+        """Update the summary graphs on the Overview tab."""
+        util_series: list[tuple[str, deque[tuple[float, float]], str]] = [
+            ("CPU %", self._cpu_percent_series, "green"),
+            ("RAM %", self._mem_pct_series, "yellow"),
+        ]
+        if self.gpu_available:
+            util_series.append(("GPU %", self._gpu_util_series, "cyan"))
+
+        self._render_plot(
+            "#ov-util-plot",
+            title=f"CPU / RAM / GPU Utilization (%) vs Time ({WINDOW_SECONDS}s)",
+            ylabel="%",
+            series_list=util_series,
+            now=now,
+            y_min=0.0,
+            y_max=100.0,
+        )
+
+        max_bps = max(
+            [v for _, v in self._net_send_bps_series] + [v for _, v in self._net_recv_bps_series] + [0.0]
+        )
+        if max_bps >= 1024.0 * 1024.0:
+            scale = 1024.0 * 1024.0
+            unit = "MB/s"
+        else:
+            scale = 1024.0
+            unit = "KB/s"
+
+        send_scaled = deque((ts, val / scale) for ts, val in self._net_send_bps_series)
+        recv_scaled = deque((ts, val / scale) for ts, val in self._net_recv_bps_series)
+        self._render_plot(
+            "#ov-net-plot",
+            title=f"Network Throughput ({unit}) vs Time ({WINDOW_SECONDS}s)",
+            ylabel=unit,
+            series_list=[
+                (f"Send ({unit})", send_scaled, "cyan"),
+                (f"Recv ({unit})", recv_scaled, "green"),
+            ],
+            now=now,
+            y_min=0.0,
+        )
+
+    def _proc_col_header(self, col_key: str, col_label: str) -> str:
+        if col_key == self._proc_sort_col:
+            arrow = "▼" if self._proc_sort_reverse else "▲"
+            return f"{col_label} {arrow}"
+        return col_label
+
+    def _refresh_proc_headers(self) -> None:
+        table = self.query_one("#proc-table", DataTable)
+        for col_key, col_label in self.PROC_COLUMNS:
+            if col_key in table.columns:
+                table.columns[col_key].label = self._proc_col_header(col_key, col_label)
+
+    @on(DataTable.HeaderSelected, "#proc-table")
+    def _on_proc_header_selected(self, event: DataTable.HeaderSelected) -> None:
+        col_key = str(event.column_key.value)
+        if self._proc_sort_col == col_key:
+            self._proc_sort_reverse = not self._proc_sort_reverse
+        else:
+            self._proc_sort_col = col_key
+            self._proc_sort_reverse = col_key in ("pid", "cpu_percent", "rss", "vms")
+        self._refresh_proc_headers()
+        self._render_process_table()
+
+    def action_cycle_proc_sort(self) -> None:
+        """Cycle the active sort column on the Processes table."""
+        keys = [k for k, _ in self.PROC_COLUMNS]
+        next_idx = (keys.index(self._proc_sort_col) + 1) % len(keys)
+        self._proc_sort_col = keys[next_idx]
+        self._proc_sort_reverse = self._proc_sort_col in ("pid", "cpu_percent", "rss", "vms")
+        self._refresh_proc_headers()
+        self._render_process_table()
+
+    def action_reverse_proc_sort(self) -> None:
+        """Toggle ascending/descending sort order on the Processes table."""
+        self._proc_sort_reverse = not self._proc_sort_reverse
+        self._refresh_proc_headers()
+        self._render_process_table()
+
+    def _update_process_view(self, payload: dict) -> None:
+        self._latest_processes = payload.get("processes", [])
+        self._render_process_table()
+
+    def _render_process_table(self) -> None:
+        procs = self._latest_processes
+        col_label = dict(self.PROC_COLUMNS).get(self._proc_sort_col, self._proc_sort_col)
+        order_str = "desc" if self._proc_sort_reverse else "asc"
+        self.query_one("#proc-summary", Static).update(
+            f"[b]Total Processes:[/b] {len(procs)}   "
+            f"[b]Sorted by:[/b] {col_label} ({order_str})   "
+            "(Click column header or press [b]s[/b] to change column, [b]r[/b] to reverse)"
+        )
+
+        def sort_key(p: dict):
+            mem_info = p.get("memory_info")
+            if self._proc_sort_col == "pid":
+                return p.get("pid") or 0
+            if self._proc_sort_col == "name":
+                return str(p.get("name") or "").lower()
+            if self._proc_sort_col == "username":
+                return str(p.get("username") or "").lower()
+            if self._proc_sort_col == "rss":
+                return mem_info.rss if mem_info else 0
+            if self._proc_sort_col == "vms":
+                return mem_info.vms if mem_info else 0
+            return float(p.get("cpu_percent") or 0.0)
+
+        sorted_procs = sorted(procs, key=sort_key, reverse=self._proc_sort_reverse)
 
         table = self.query_one("#proc-table", DataTable)
+        prev_row = table.cursor_row
+        prev_scroll_y = table.scroll_y
         table.clear()
         for p in sorted_procs:
             mem_info = p.get("memory_info")
@@ -538,6 +790,10 @@ class VasukiApp(App):
                 rss,
                 vms,
             )
+        if sorted_procs:
+            target_row = min(prev_row, len(sorted_procs) - 1)
+            table.move_cursor(row=target_row, animate=False)
+            table.scroll_to(y=prev_scroll_y, animate=False)
 
     def _render_plot(
         self,
