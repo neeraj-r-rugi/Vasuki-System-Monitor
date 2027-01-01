@@ -211,38 +211,6 @@ class CPU:
                 sleep(interval)
 
 
-class BiosStaticInfo:
-    """Query and cache static SMBIOS/DMI hardware information via dmidecode."""
-
-    DMI_TYPES = ("processor", "memory", "system", "bios")
-
-    @staticmethod
-    def _read_dmi_type(dmi_type: str) -> str:
-        """Run dmidecode for a single DMI type and return its raw output."""
-        dmidecode_bin = shutil.which("dmidecode") or "/usr/sbin/dmidecode"
-        try:
-            proc = subprocess.run(
-                [dmidecode_bin, "--type", dmi_type],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=5,
-            )
-            return proc.stdout.strip() or f"No {dmi_type} information returned."
-        except (subprocess.SubprocessError, OSError) as exc:
-            return f"Unable to read {dmi_type} information: {exc}"
-
-    @staticmethod
-    @functools.lru_cache(maxsize=1)
-    def get_bios_static_info() -> dict[str, str]:
-        """Pull and cache processor, memory, system, and bios info once at startup."""
-        if os.geteuid() != 0:
-            return {}
-        return {
-            dmi_type: BiosStaticInfo._read_dmi_type(dmi_type)
-            for dmi_type in BiosStaticInfo.DMI_TYPES
-        }
-
 
 
 class Network:
@@ -342,37 +310,6 @@ class GPU:
                 sleep(interval)
 
 
-class BiosStaticInfo:
-    """Query and cache static SMBIOS/DMI hardware information via dmidecode."""
-
-    DMI_TYPES = ("processor", "memory", "system", "bios")
-
-    @staticmethod
-    def _read_dmi_type(dmi_type: str) -> str:
-        """Run dmidecode for a single DMI type and return its raw output."""
-        dmidecode_bin = shutil.which("dmidecode") or "/usr/sbin/dmidecode"
-        try:
-            proc = subprocess.run(
-                [dmidecode_bin, "--type", dmi_type],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=5,
-            )
-            return proc.stdout.strip() or f"No {dmi_type} information returned."
-        except (subprocess.SubprocessError, OSError) as exc:
-            return f"Unable to read {dmi_type} information: {exc}"
-
-    @staticmethod
-    @functools.lru_cache(maxsize=1)
-    def get_bios_static_info() -> dict[str, str]:
-        """Pull and cache processor, memory, system, and bios info once at startup."""
-        if os.geteuid() != 0:
-            return {}
-        return {
-            dmi_type: BiosStaticInfo._read_dmi_type(dmi_type)
-            for dmi_type in BiosStaticInfo.DMI_TYPES
-        }
 
 
 class ProcessInfo:
@@ -399,35 +336,3 @@ class ProcessInfo:
             else:
                 sleep(interval)
 
-
-class BiosStaticInfo:
-    """Query and cache static SMBIOS/DMI hardware information via dmidecode."""
-
-    DMI_TYPES = ("processor", "memory", "system", "bios")
-
-    @staticmethod
-    def _read_dmi_type(dmi_type: str) -> str:
-        """Run dmidecode for a single DMI type and return its raw output."""
-        dmidecode_bin = shutil.which("dmidecode") or "/usr/sbin/dmidecode"
-        try:
-            proc = subprocess.run(
-                [dmidecode_bin, "--type", dmi_type],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=5,
-            )
-            return proc.stdout.strip() or f"No {dmi_type} information returned."
-        except (subprocess.SubprocessError, OSError) as exc:
-            return f"Unable to read {dmi_type} information: {exc}"
-
-    @staticmethod
-    @functools.lru_cache(maxsize=1)
-    def get_bios_static_info() -> dict[str, str]:
-        """Pull and cache processor, memory, system, and bios info once at startup."""
-        if os.geteuid() != 0:
-            return {}
-        return {
-            dmi_type: BiosStaticInfo._read_dmi_type(dmi_type)
-            for dmi_type in BiosStaticInfo.DMI_TYPES
-        }
