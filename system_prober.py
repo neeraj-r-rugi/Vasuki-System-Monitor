@@ -6,6 +6,7 @@
 
 import sys
 import os
+import socket
 from time import time, sleep, monotonic
 import psutil
 import errors
@@ -113,6 +114,19 @@ class Network:
         return psutil.net_io_counters(pernic=pernic)
 
     @staticmethod
+    def get_interface_ips():
+        """Return a mapping of interface name to IPv4 (or fallback IPv6) address."""
+        ips = {}
+        for nic, addrs in psutil.net_if_addrs().items():
+            ipv4 = [addr.address for addr in addrs if addr.family == socket.AF_INET]
+            if ipv4:
+                ips[nic] = ", ".join(ipv4)
+                continue
+            ipv6 = [addr.address.split("%")[0] for addr in addrs if addr.family == socket.AF_INET6]
+            ips[nic] = ", ".join(ipv6) if ipv6 else "N/A"
+        return ips
+
+    @staticmethod
     def network_monitoring_thread(interval=2, stop_event=None):
         prev_io = Network.get_network_info(pernic=True)
         prev_t = monotonic()
@@ -126,6 +140,7 @@ class Network:
             curr_io = Network.get_network_info(pernic=True)
             curr_t = monotonic()
             dt = curr_t - prev_t
+            if_ips = Network.get_interface_ips()
 
             interfaces = {}
             for nic, curr in curr_io.items():
@@ -133,6 +148,7 @@ class Network:
                     continue
                 prev = prev_io[nic]
                 interfaces[nic] = {
+                    "ip_address": if_ips.get(nic, "N/A"),
                     "bytes_sent": curr.bytes_sent,
                     "bytes_recv": curr.bytes_recv,
                     "send_bytes_per_sec": (curr.bytes_sent - prev.bytes_sent) / dt,

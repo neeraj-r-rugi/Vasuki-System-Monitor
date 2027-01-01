@@ -459,7 +459,7 @@ class VasukiApp(App):
         """Start all probe threads under GUI master control and begin UI polling."""
         net_table = self.query_one("#net-table", DataTable)
         net_table.add_columns(
-            "Interface", "Send Rate", "Recv Rate", "Total Sent", "Total Recv", "Packets (Tx/Rx)", "Err/Drop"
+            "Interface", "IP Address", "Send Rate", "Recv Rate", "Total Sent", "Total Recv", "Packets (Tx/Rx)", "Err/Drop"
         )
         net_table.cursor_type = "none"
 
@@ -798,6 +798,7 @@ class VasukiApp(App):
             )
             table.add_row(
                 nic,
+                info.get("ip_address", "N/A"),
                 format_rate(info.get("send_bytes_per_sec", 0.0)),
                 format_rate(info.get("recv_bytes_per_sec", 0.0)),
                 format_bytes(info.get("bytes_sent", 0)),
