@@ -274,6 +274,11 @@ class VasukiApp(App):
         background: $surface;
     }
 
+    #cpu-hw-info {
+        margin-top: 1;
+        margin-bottom: 0;
+    }
+
     .plots-row {
         height: 1fr;
         min-height: 16;
@@ -423,6 +428,7 @@ class VasukiApp(App):
                         yield PlotextPlot(id="cpu-freq-plot")
                     with Vertical(classes="plot-card"):
                         yield PlotextPlot(id="cpu-pct-plot")
+                yield Static(self._build_cpu_hardware_text(), id="cpu-hw-info", classes="stats-box")
 
             with TabPane("Memory [3]", id="tab-memory"):
                 yield Static("Waiting for Memory telemetry...", id="mem-stats", classes="stats-box")
@@ -504,6 +510,7 @@ class VasukiApp(App):
     def _build_sysinfo_text(self) -> str:
         """Build static + live uptime system information banner for Overview."""
         uname = platform.uname()
+        cpu_hw = system_prober.CPU.get_cpu_static_info()
         phys_cores = psutil.cpu_count(logical=False)
         log_cores = system_prober.CPU.get_cpu_count()
         cores_str = f"{log_cores} logical" + (f" ({phys_cores} physical)" if phys_cores else "")
@@ -518,8 +525,37 @@ class VasukiApp(App):
             f"[b]System Information[/b]\n"
             f"[b]Host:[/b] {uname.node}  |  "
             f"[b]OS:[/b] {uname.system} {uname.release} ({uname.machine})  |  "
-            f"[b]CPU Cores:[/b] {cores_str}  |  "
-            f"[b]Uptime:[/b] {uptime_str}"
+            f"[b]Uptime:[/b] {uptime_str}\n"
+            f"[b]CPU:[/b] {cpu_hw['model_name']}  |  "
+            f"[b]Cores:[/b] {cores_str}"
+        )
+
+    def _build_cpu_hardware_text(self) -> str:
+        """Build static CPU hardware, virtualization, cache, and feature details."""
+        hw = system_prober.CPU.get_cpu_static_info()
+        caches = hw.get("caches") or {}
+        caches_str = (
+            "  |  ".join(f"[b]{k}:[/b] {v}" for k, v in caches.items())
+            if caches
+            else "N/A"
+        )
+        features = hw.get("key_features") or []
+        features_str = ", ".join(features) if features else "N/A"
+        virt_type = hw.get("virtualization_type", "N/A")
+        virt_extra = f" ({virt_type})" if virt_type != "N/A" else ""
+        return (
+            f"[b]CPU Hardware & Capabilities[/b]\n"
+            f"[b]Model:[/b] {hw['model_name']}  |  "
+            f"[b]Vendor:[/b] {hw['vendor_id']}  |  "
+            f"[b]Arch:[/b] {hw['architecture']} ({hw['op_modes']})\n"
+            f"[b]Topology:[/b] {hw['sockets']} socket(s), {hw['cores_per_socket']} cores/socket, "
+            f"{hw['threads_per_core']} thread(s)/core  |  "
+            f"[b]Family/Model/Stepping:[/b] {hw['family']}/{hw['model']}/{hw['stepping']}  |  "
+            f"[b]Address Sizes:[/b] {hw['address_sizes']}\n"
+            f"[b]Virtualization:[/b] {hw['virtualization']}  |  "
+            f"[b]Hypervisor:[/b] {hw['hypervisor']}{virt_extra}\n"
+            f"[b]Caches:[/b] {caches_str}\n"
+            f"[b]Key Features:[/b] {features_str}"
         )
 
     def _start_probe_threads(self) -> None:

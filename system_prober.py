@@ -4,9 +4,12 @@
  * See LICENSE file in the project root for details.
 """
 
-import sys
+import functools
+import json
 import os
 import socket
+import subprocess
+import sys
 from time import time, sleep, monotonic
 import psutil
 import errors
@@ -89,6 +92,71 @@ class CPU:
     @staticmethod
     def get_cpu_count():
         return psutil.cpu_count(logical=True)
+
+    @staticmethod
+    def _flatten_lscpu(nodes, out=None):
+        """Recursively flatten lscpu JSON nodes into a field -> data dictionary."""
+        if out is None:
+            out = {}
+        for node in nodes:
+            field = str(node.get("field", "")).rstrip(":")
+            data = node.get("data")
+            if field and data is not None:
+                out[field] = data
+            children = node.get("children")
+            if children:
+                CPU._flatten_lscpu(children, out)
+        return out
+
+    @staticmethod
+    @functools.lru_cache(maxsize=1)
+    def get_cpu_static_info():
+        """Query and cache static CPU hardware details using lscpu -J."""
+        try:
+            proc = subprocess.run(
+                ["lscpu", "-J"],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=5,
+            )
+            raw_nodes = json.loads(proc.stdout).get("lscpu", [])
+            fields = CPU._flatten_lscpu(raw_nodes)
+        except (subprocess.SubprocessError, json.JSONDecodeError, OSError):
+            fields = {}
+
+        raw_flags = fields.get("Flags", "")
+        flag_set = set(raw_flags.split())
+        notable_order = (
+            "sse4_2", "avx", "avx2", "avx512f", "avx512_bf16", "fma",
+            "f16c", "bmi1", "bmi2", "aes", "sha_ni", "rdrand", "rdseed",
+            "svm", "vmx", "npt", "ept", "hypervisor",
+        )
+        key_features = [f for f in notable_order if f in flag_set]
+
+        caches = {}
+        for level in ("L1d", "L1i", "L2", "L3"):
+            if level in fields:
+                caches[level] = fields[level]
+
+        return {
+            "model_name": fields.get("Model name", "Unknown"),
+            "vendor_id": fields.get("Vendor ID", "Unknown"),
+            "architecture": fields.get("Architecture", "Unknown"),
+            "op_modes": fields.get("CPU op-mode(s)", "N/A"),
+            "address_sizes": fields.get("Address sizes", "N/A"),
+            "sockets": fields.get("Socket(s)", "N/A"),
+            "cores_per_socket": fields.get("Core(s) per socket", "N/A"),
+            "threads_per_core": fields.get("Thread(s) per core", "N/A"),
+            "family": fields.get("CPU family", "N/A"),
+            "model": fields.get("Model", "N/A"),
+            "stepping": fields.get("Stepping", "N/A"),
+            "virtualization": fields.get("Virtualization", "None"),
+            "hypervisor": fields.get("Hypervisor vendor", "Bare Metal"),
+            "virtualization_type": fields.get("Virtualization type", "N/A"),
+            "caches": caches,
+            "key_features": key_features,
+        }
 
     @staticmethod
     def get_cpu_times():

@@ -6,15 +6,17 @@ A terminal-based system monitor for Linux with live telemetry and rolling 60-sec
 
 This application is built strictly for **Linux** systems and will not run on Windows or macOS.
 
+It also requires **`lscpu`** (from `util-linux`, pre-installed on most Linux distributions) to resolve CPU hardware details such as model name, virtualization/hypervisor capabilities, caches, and feature flags.
+
 For GPU monitoring, **NVIDIA GPUs** are supported via NVML. If your Linux machine does not have an NVIDIA GPU (or NVIDIA drivers/NVML are not present), the application will still run and monitor CPU, Memory, Network, and Processes, while the GPU panel will report that no NVIDIA GPU was detected. Other GPU vendors (AMD, Intel) are not supported.
 
 ## Panels
 
-1. **Overview**: System information and summary metrics from all panels.
-2. **CPU**: Overall and per-logical-unit utilization, frequency, CPU times, and 60s graphs.
+1. **Overview**: System information (including CPU model) and summary metrics from all panels.
+2. **CPU**: Overall and per-logical-unit utilization, frequency, CPU times, 60s graphs, and hardware/virtualization/feature details.
 3. **Memory**: RAM and swap usage with 60s graphs.
 4. **GPU**: NVIDIA GPU core/memory utilization, VRAM usage, and 60s graphs.
-5. **Network**: Per-interface send/receive rates, totals, packet/error counts, and 60s throughput graph.
+5. **Network**: Per-interface IP addresses, send/receive rates, totals, packet/error counts, and 60s throughput graph.
 6. **Processes**: Full process list with column sorting and process termination (`k`).
 
 ## Screenshots
@@ -59,3 +61,11 @@ sudo .venv/bin/python main.py
 - `r`: Reverse sort order in Processes
 - `k`: Kill selected process in Processes (PID 1 is protected)
 - `q`: Quit
+
+## Building
+
+Build a standalone binary with PyInstaller using `build.sh`:
+
+```bash
+./build.sh
+```
