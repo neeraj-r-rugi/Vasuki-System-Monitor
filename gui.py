@@ -16,6 +16,7 @@ from typing import Callable
 
 import psutil
 
+from rich.markup import escape as escape_markup
 from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
@@ -341,6 +342,7 @@ class VasukiApp(App):
         Binding("4", "switch_tab('tab-gpu')", "GPU"),
         Binding("5", "switch_tab('tab-network')", "Network"),
         Binding("6", "switch_tab('tab-processes')", "Processes"),
+        Binding("7", "switch_tab('tab-bios')", "BIOS Info"),
         Binding("up", "scroll_panel(-3)", "Scroll Up", show=False),
         Binding("down", "scroll_panel(3)", "Scroll Down", show=False),
         Binding("pageup", "scroll_panel(-12)", "Page Up", show=False),
@@ -459,6 +461,29 @@ class VasukiApp(App):
             with TabPane("Processes [6]", id="tab-processes"):
                 yield Static("Top processes by CPU & Memory", id="proc-summary", classes="stats-box")
                 yield DataTable(id="proc-table")
+
+            with TabPane("BIOS Info [7]", id="tab-bios"):
+                if not self.is_sudo:
+                    yield Static(
+                        "Require Root acsses to read BIOS, run with SUDO.",
+                        id="bios-root-warning",
+                        classes="stats-box",
+                    )
+                else:
+                    bios_info = system_prober.BiosStaticInfo.get_bios_static_info()
+                    sections = (
+                        ("processor", "Processor"),
+                        ("memory", "Memory"),
+                        ("system", "System"),
+                        ("bios", "BIOS"),
+                    )
+                    for key, title in sections:
+                        raw_text = bios_info.get(key, "N/A")
+                        yield Static(
+                            f"[b]{title}[/b]\n{escape_markup(raw_text)}",
+                            id=f"bios-{key}",
+                            classes="stats-box",
+                        )
         yield Footer()
 
     def on_mount(self) -> None:
